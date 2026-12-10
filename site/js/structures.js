@@ -69,6 +69,25 @@
           ${cap.length ? barList([["< 20", v => v < 20], ["20–39", v => v >= 20 && v < 40], ["40–59", v => v >= 40 && v < 60], ["60–99", v => v >= 60 && v < 100], ["100+", v => v >= 100]].map(([label, t]) => ({ label, value: cap.filter(t).length }))) : `<p class="empty">No capacity recorded</p>`}
           <p class="meta">Median ${num(median(cap))} beds · total capacity ${num(sum(cap))} beds across ${num(cap.length)} dormitories</p></div>
       </div>`;
+    // per-school net use: capacity-weighted band midpoints over that school's dormitories
+    const netRows = schools.map(s => { const ds = (s.G.repeats?.[REPEAT] || []).filter(isDorm), bw = bedWeighted(ds);
+      return { code: s.code, name: s.name, district: s.district, dorms: ds.length, rated: bw ? bw.n : 0, beds: bw ? bw.beds : null, pct: bw ? 100 * bw.share : null }; });
+    const p1 = v => isNum(v) ? (Math.round(v * 10) / 10).toFixed(1) : "";
+    el.insertAdjacentHTML("beforeend", `<div class="card" style="margin-top:12px"><h3>Net use by school <span class="sub">Estimated share of beds with a net hung · band midpoints 5 / 25 / 52 / 78 / 95% weighted by dormitory capacity · ${num(netRows.filter(r => r.pct !== null).length)} of ${num(netRows.length)} schools have a rated dormitory with capacity · click a heading to sort</span></h3>
+      <p><button type="button" id="struct-nets-csv">Download list (CSV)</button> <span class="meta">School codes only, no names</span></p><div class="scroll" id="struct-nets-school"></div></div>`);
+    sortableTable($("#struct-nets-school"), [
+      { key: "code", label: "School code" }, ...(DEID ? [] : [{ key: "name", label: "School" }]), { key: "district", label: "District" },
+      { key: "dorms", label: "Dormitories", num: true }, { key: "rated", label: "Rated with capacity", num: true }, { key: "beds", label: "Beds", num: true },
+      { key: "pct", label: "Beds with a net", num: true, render: v => isNum(v) ? p1(v) + "%" : "—" },
+    ], netRows, { sortKey: "code" });
+    $("#struct-nets-csv").onclick = () => {
+      const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+      const lines = [["school_code", "district", "dormitories", "dormitories_rated_with_capacity", "beds", "pct_beds_with_net"]]
+        .concat([...netRows].sort((a, b) => String(a.code).localeCompare(String(b.code))).map(r => [r.code, r.district ?? "", r.dorms, r.rated, r.beds ?? "", p1(r.pct)]));
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines.map(l => l.map(q).join(",")).join("\n") + "\n"], { type: "text/csv" }));
+      a.download = `sense_net_use_by_school_${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    };
     // bands by district (100% stacked), sorted by share of dormitories with any nets
     const nd = byDistrict(schools).map(([d, ss]) => { const ds = ss.flatMap(s => (s.G.repeats?.[REPEAT] || []).filter(isDorm)); const counts = BANDS.map((_, i) => ds.filter(r => bandOf(r) === i).length); const bw = bedWeighted(ds);
       return { label: d, counts, note: `${num(sum(counts))} dorms${bw ? ` · ${pct(bw.share, 1)} beds` : ""}`, any: sum(counts) ? (sum(counts) - counts[0]) / sum(counts) : -1 }; }).filter(r => sum(r.counts)).sort((a, b) => b.any - a.any);
