@@ -2,7 +2,7 @@
 // of the Annex G structure survey and scaled to a chosen number of schools (one arm = 55 of 165).
 (function () {
   const REPEAT = "Classrooms_dormitories_grp";
-  const DEF = { schools: 55, basis: "mean", dorms: true, classes: true, scaleClasses: false, surfaces: "walls_ceiling", emanUnits: 6, emanArea: 50, m2PerBottle: 250, maxH: 6, maxLW: 60, hType: "dorms", emanRound: "block" };
+  const DEF = { schools: 55, basis: "mean", dorms: true, classes: true, scaleClasses: false, surfaces: "walls_ceiling", emanUnits: 6, emanArea: 50, m2PerBottle: 250, maxH: 6, maxLW: 60, hType: "dorms", emanRound: "unit" };
   let P = { ...DEF };
   try { const saved = JSON.parse(localStorage.getItem("sense_plan") || "{}"); if (saved.v === 3) Object.assign(P, saved); } catch (e) {}
   P.v = 3;
@@ -14,13 +14,13 @@
   // Emanator units for one structure, under each rounding rule. The 1e-9 guard stops floating-point noise in
   // length × width from tipping a room that is an exact multiple of the block size into the next unit or block.
   const EPS = 1e-9;
-  const ROUNDS = [{ key: "block", label: "Whole blocks per structure" }, { key: "unit", label: "Whole units per structure" }, { key: "none", label: "No rounding" }];
+  const ROUNDS = [{ key: "unit", label: "Whole units per structure" }, { key: "block", label: "Whole blocks per structure" }, { key: "none", label: "No rounding" }];
   function emanFor(floor, eu, ea) {
     if (!(eu > 0 && ea > 0)) return { none: 0, unit: 0, block: 0 };
     const exact = floor / ea * eu;
     return { none: exact, unit: Math.ceil(exact - EPS), block: Math.ceil(floor / ea - EPS) * eu };
   }
-  const emanKey = () => "eman_" + (ROUNDS.some(r => r.key === P.emanRound) ? P.emanRound : "block");
+  const emanKey = () => "eman_" + (ROUNDS.some(r => r.key === P.emanRound) ? P.emanRound : "unit");
 
   /** Per-school space, from surveyed structures (plausibility-filtered), optionally scaling classrooms to reported totals. */
   function schoolSpace(s) {
@@ -87,7 +87,7 @@
           <button type="button" id="pl-reset">Defaults</button>
         </div>
         <div style="margin-top:8px"><span class="meta">Emanator rounding&nbsp;</span>${toggles("pl-round", ROUNDS, emanKey().slice(5))}</div>
-        <p class="meta">Emanator rounding is applied to each dormitory and classroom separately, then summed. <b>Whole blocks</b>: every ${num(ea)} m² of floor, or part of it, takes a full set of ${num(eu)} units (a 51 m² room takes ${num(2 * eu)}). <b>Whole units</b>: the room's exact requirement rounded up to the next unit (a 51 m² room takes ${num(Math.ceil(51 / (ea || 1) * eu - EPS))}). <b>No rounding</b>: floor area × rate. The switch changes the emanator tile and the Emanators column in the district and school tables.</p>
+        <p class="meta">Emanator rounding is applied to each dormitory and classroom separately, then summed. <b>Whole units</b>: the room's exact requirement rounded up to the next unit (a 51 m² room takes ${num(Math.ceil(51 / (ea || 1) * eu - EPS))}). <b>Whole blocks</b>: every ${num(ea)} m² of floor, or part of it, takes a full set of ${num(eu)} units (a 51 m² room takes ${num(2 * eu)}). <b>No rounding</b>: floor area × rate. The switch changes the emanator tile and the Emanators column in the district and school tables.</p>
         <p class="meta">Floor = length × width; walls = 2 × (length + width) × height (gross interior wall, doors and windows not deducted); ceiling taken equal to floor; volume = floor × height. Structures with height &gt; ${P.maxH} m or any side &gt; ${P.maxLW} m are excluded as implausible (${num(excluded)} of ${num(surveyed + excluded)} records).</p>
       </div>
       <div class="tiles">
