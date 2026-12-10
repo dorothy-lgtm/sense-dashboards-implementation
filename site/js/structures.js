@@ -8,7 +8,7 @@
   // Likert bands for bednets_hung → ordinal index and midpoint share of beds covered
   const BANDS = [
     { key: "none", label: "None / very few (0–10%)", mid: 0.05, color: "var(--axis)", test: s => /^none|very few/.test(s) },
-    { key: "lt_half", label: "Fewer than half (<40%)", mid: 0.20, color: "#86b6ef", test: s => /fewer than half/.test(s) },
+    { key: "lt_half", label: "Fewer than half (10–40%)", mid: 0.25, color: "#86b6ef", test: s => /fewer than half/.test(s) },
     { key: "half", label: "About half (40–64%)", mid: 0.52, color: "#5598e7", test: s => /more than half|almost all/.test(s) ? false : /half/.test(s) },
     { key: "gt_half", label: "More than half (65–90%)", mid: 0.78, color: "#2a78d6", test: s => /more than half/.test(s) },
     { key: "all", label: "Almost all (90–100%)", mid: 0.95, color: "#0d366b", test: s => /almost all/.test(s) },
@@ -57,7 +57,7 @@
         <div class="card"><h3>Floor material <span class="sub">All structures</span></h3>${donut(distribution(recs, "floor_material"))}</div>
       </div>
       <div class="grid-2" style="margin-top:12px">
-        <div class="card"><h3>Bed nets hung in dormitories <span class="sub">Share of beds with a net hung, as recorded per dormitory. Estimate uses band midpoints 5 / 20 / 52 / 78 / 95% × each dormitory's recorded capacity</span></h3>
+        <div class="card"><h3>Bed nets hung in dormitories <span class="sub">Share of beds with a net hung, as recorded per dormitory. Estimate uses band midpoints 5 / 25 / 52 / 78 / 95% × each dormitory's recorded capacity</span></h3>
           ${barList(BANDS.map((b, i) => ({ label: b.label, value: dorms.filter(r => bandOf(r) === i).length, color: i ? b.color : "var(--axis)" })), { fmt: v => `${num(v)}` })}
           <div id="struct-nets-district" style="margin-top:16px"></div>
           ${distribution(dorms, "bednets_type").length ? `<h3 style="margin-top:14px">Net types</h3>${barList(distribution(dorms, "bednets_type"), { color: "var(--series-3)" })}` : ""}</div>
