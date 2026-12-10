@@ -2,7 +2,7 @@
 // of the Annex G structure survey and scaled to a chosen number of schools (one arm = 55 of 165).
 (function () {
   const REPEAT = "Classrooms_dormitories_grp";
-  const DEF = { schools: 55, basis: "mean", dorms: true, classes: true, scaleClasses: false, surfaces: "walls_ceiling", emanUnits: 6, emanArea: 50, m2PerBottle: 250, maxH: 6, maxLW: 60, hType: "dorms" };
+  const DEF = { schools: 55, basis: "mean", dorms: true, classes: true, scaleClasses: false, surfaces: "walls_ceiling", emanUnits: 6, emanArea: 50, m2PerBottle: 250, maxH: 6, maxLW: 60, hType: "dorms", emanRound: "unit" };
   let P = { ...DEF };
   try { const saved = JSON.parse(localStorage.getItem("sense_plan") || "{}"); if (saved.v === 3) Object.assign(P, saved); } catch (e) {}
   P.v = 3;
@@ -10,6 +10,17 @@
   const isDorm = r => /dorm/i.test(String(r.structure_category ?? ""));
   const isClass = r => /class/i.test(String(r.structure_category ?? ""));
   const fmt0 = v => isNum(v) ? Math.round(v).toLocaleString("en-GB") : "—";
+  const fmtUp = v => isNum(v) ? Math.ceil(v - 1e-9).toLocaleString("en-GB") : "—";   // a quantity to buy is never rounded down
+  // Emanator units for one structure, under each rounding rule. The 1e-9 guard stops floating-point noise in
+  // length × width from tipping a room that is an exact multiple of the block size into the next unit or block.
+  const EPS = 1e-9;
+  const ROUNDS = [{ key: "unit", label: "Whole units per structure" }, { key: "block", label: "Whole blocks per structure" }, { key: "none", label: "No rounding" }];
+  function emanFor(floor, eu, ea) {
+    if (!(eu > 0 && ea > 0)) return { none: 0, unit: 0, block: 0 };
+    const exact = floor / ea * eu;
+    return { none: exact, unit: Math.ceil(exact - EPS), block: Math.ceil(floor / ea - EPS) * eu };
+  }
+  const emanKey = () => "eman_" + (ROUNDS.some(r => r.key === P.emanRound) ? P.emanRound : "unit");
 
   /** Per-school space, from surveyed structures (plausibility-filtered), optionally scaling classrooms to reported totals. */
   function schoolSpace(s) {
@@ -21,22 +32,23 @@
       const eu = Number(P.emanUnits) || 0, ea = Number(P.emanArea) || 0;
       const floor = L * W;
       (L > 0 && W > 0 && H > 0 && H <= P.maxH && L <= P.maxLW && W <= P.maxLW ? ok : bad).push({ r, L, W, H, floor, wall: 2 * (L + W) * H, vol: floor * H, beds: isNum(r.dormitory_capacity) ? r.dormitory_capacity : null,
-        eman: eu > 0 && ea > 0 ? Math.ceil(floor / ea) * eu : 0 });   // units per structure, rounded up to whole 50 m² blocks
+        e: emanFor(floor, eu, ea) });   // units for this structure under each rounding rule
     });
     const dorms = ok.filter(x => isDorm(x.r)), classes = ok.filter(x => isClass(x.r)), other = ok.filter(x => !isDorm(x.r) && !isClass(x.r));
-    const agg = xs => ({ n: xs.length, floor: sum(xs.map(x => x.floor)), wall: sum(xs.map(x => x.wall)), vol: sum(xs.map(x => x.vol)), beds: sum(xs.map(x => x.beds || 0)), eman: sum(xs.map(x => x.eman)) });
+    const agg = xs => ({ n: xs.length, floor: sum(xs.map(x => x.floor)), wall: sum(xs.map(x => x.wall)), vol: sum(xs.map(x => x.vol)), beds: sum(xs.map(x => x.beds || 0)), eman_none: sum(xs.map(x => x.e.none)), eman_unit: sum(xs.map(x => x.e.unit)), eman_block: sum(xs.map(x => x.e.block)) });
     const d = agg(dorms), c = agg(classes), o = agg(other);
     // classrooms are only sampled in the survey: scale to the school's reported classroom count
     const repClasses = s.G?.answers?.total_classrooms, repDorms = s.G?.answers?.total_dormitories;
     let cs = { ...c, scaled: false };
     if (P.scaleClasses && isNum(repClasses) && c.n > 0 && repClasses > c.n) {
-      const k = repClasses / c.n; cs = { n: repClasses, floor: c.floor * k, wall: c.wall * k, vol: c.vol * k, beds: 0, eman: c.eman * k, scaled: true };
+      const k = repClasses / c.n; cs = { n: repClasses, floor: c.floor * k, wall: c.wall * k, vol: c.vol * k, beds: 0, eman_none: c.eman_none * k, eman_unit: c.eman_unit * k, eman_block: c.eman_block * k, scaled: true };
     }
     return { code: s.code, name: s.name, district: s.district, surveyed: ok.length, excluded: bad.length, dorms: d, classes: cs, classesSurveyed: c, other: o, repClasses, repDorms };
   }
   function totalsFor(sp) {
     const parts = [P.dorms ? sp.dorms : null, P.classes ? sp.classes : null].filter(Boolean);
-    const t = { n: sum(parts.map(p => p.n)), floor: sum(parts.map(p => p.floor)), wall: sum(parts.map(p => p.wall)), vol: sum(parts.map(p => p.vol)), beds: sum(parts.map(p => p.beds)), eman: sum(parts.map(p => p.eman)) };
+    const t = { n: sum(parts.map(p => p.n)), floor: sum(parts.map(p => p.floor)), wall: sum(parts.map(p => p.wall)), vol: sum(parts.map(p => p.vol)), beds: sum(parts.map(p => p.beds)), eman_none: sum(parts.map(p => p.eman_none)), eman_unit: sum(parts.map(p => p.eman_unit)), eman_block: sum(parts.map(p => p.eman_block)) };
+    t.eman = t[emanKey()];   // the figure for the rounding rule currently selected
     t.irs = P.surfaces === "walls" ? t.wall : t.wall + t.floor;   // ceilings ≈ floor area
     return t;
   }
@@ -52,8 +64,10 @@
     const per = k => stat(tots, k);
     const total = k => isNum(per(k)) ? per(k) * N : null;
     const eu = Number(P.emanUnits) || 0, ea = Number(P.emanArea) || 0;
-    const emanators = eu > 0 && ea > 0 ? total("eman") : null;                       // rounded up per structure
-    const emanDensity = eu > 0 && ea > 0 && isNum(total("floor")) ? total("floor") / ea * eu : null;   // pure density, no rounding
+    const emanOn = eu > 0 && ea > 0;
+    const emanators = emanOn ? total("eman") : null;                                  // under the selected rounding rule
+    const eN = emanOn ? total("eman_none") : null, eU = emanOn ? total("eman_unit") : null, eB = emanOn ? total("eman_block") : null;
+    const pctOver = v => isNum(v) && isNum(eN) && eN > 0 ? ` (+${(Math.round(1000 * (v - eN) / eN) / 10).toFixed(1)}%)` : "";
     const bottles = Number(P.m2PerBottle) > 0 && isNum(total("irs")) ? total("irs") / Number(P.m2PerBottle) : null;
     const excluded = sum(sps.map(sp => sp.excluded)), surveyed = sum(sps.map(sp => sp.surveyed));
     const sd = k => { const a = tots.map(t => t[k]); const m = mean(a); return a.length > 1 ? Math.sqrt(sum(a.map(x => (x - m) ** 2)) / (a.length - 1)) : 0; };
@@ -72,6 +86,8 @@
           <label>m² per IRS bottle / sachet <input type="number" id="pl-bottle" min="1" step="1" value="${P.m2PerBottle}"></label>
           <button type="button" id="pl-reset">Defaults</button>
         </div>
+        <div style="margin-top:8px"><span class="meta">Emanator rounding&nbsp;</span>${toggles("pl-round", ROUNDS, emanKey().slice(5))}</div>
+        <p class="meta">Emanator rounding is applied to each dormitory and classroom separately, then summed. <b>Whole units</b>: the room's exact requirement rounded up to the next unit (a 51 m² room takes ${num(Math.ceil(51 / (ea || 1) * eu - EPS))}). <b>Whole blocks</b>: every ${num(ea)} m² of floor, or part of it, takes a full set of ${num(eu)} units (a 51 m² room takes ${num(2 * eu)}). <b>No rounding</b>: floor area × rate. The switch changes the emanator tile and the Emanators column in the district and school tables.</p>
         <p class="meta">Floor = length × width; walls = 2 × (length + width) × height (gross interior wall, doors and windows not deducted); ceiling taken equal to floor; volume = floor × height. Structures with height &gt; ${P.maxH} m or any side &gt; ${P.maxLW} m are excluded as implausible (${num(excluded)} of ${num(surveyed + excluded)} records).</p>
       </div>
       <div class="tiles">
@@ -80,7 +96,7 @@
         ${tile(`IRS sprayable · ${N} schools`, `${fmt0(total("irs"))}<span class="unit">m²</span>`, `${P.surfaces === "walls" ? "walls only" : "walls + ceilings"} · ${fmt0(per("irs"))} m² per school`)}
         ${tile(`Volume · ${N} schools`, `${fmt0(total("vol"))}<span class="unit">m³</span>`, `${fmt0(per("vol"))} m³ per school`)}
         ${tile(`Structures · ${N} schools`, fmt0(total("n")), `${num(per("n"))} per school${P.dorms ? ` · ${fmt0(total("beds"))} beds` : ""}`)}
-        ${tile(`Emanator units · ${N} schools`, emanators !== null ? fmt0(emanators) : "—", emanators !== null ? `${num(eu)} per ${num(ea)} m² of floor, rounded up per structure · ${fmt0(per("eman"))} per school · ${fmt0(emanDensity)} if not rounded` : "set the emanator rule above")}
+        ${tile(`Emanator units · ${N} schools`, emanators !== null ? fmtUp(emanators) : "—", emanators !== null ? `${num(eu)} per ${num(ea)} m² of floor · ${fmt0(per("eman"))} per school · no rounding ${fmtUp(eN)} · whole units ${fmtUp(eU)}${pctOver(eU)} · whole blocks ${fmtUp(eB)}${pctOver(eB)}` : "set the emanator rule above")}
         ${tile("IRS bottles / sachets", bottles !== null ? fmt0(bottles) : "—", bottles !== null ? `at ${num(Number(P.m2PerBottle))} m² each` : "set m² per bottle above")}
       </div>
       <div class="card" style="margin-top:12px"><h3>Ceiling heights <span class="sub">Measured structure height (floor to ceiling) across the schools in the selection · structures above ${P.maxH} m are excluded from the space estimates and shown separately</span></h3>
@@ -125,6 +141,7 @@
     };
     drawHeights();
     wireToggles("pl-htype", k => { P.hType = k; save(); drawHeights(); });
+    wireToggles("pl-round", k => { P.emanRound = k; save(); render(); });
 
     // wiring
     const re = () => { save(); render(); };
